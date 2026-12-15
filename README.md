@@ -1,29 +1,21 @@
 # CLUT — Write · Translate · Copy
 
-CLUT provides typed translation and optional browser voice dictation. The UI supports English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese, Arabic, Hindi, Indonesian, Urdu and Punjabi.
+CLUT provides text translation, browser voice dictation, and copy-to-clipboard. Supported languages: English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese, Arabic, Hindi, Indonesian, Urdu and Punjabi.
 
 ## Production deployment
 
-Deploy the repository's `main` branch to the existing Vercel project `county-count/clut`. The `api/translate.js` function requires Vercel OIDC (Team issuer) and Google Cloud Workload Identity Federation. Set `GOOGLE_CLOUD_PROJECT_ID=clut-514720` in Vercel Production environment variables.
+Deploy `main` to the existing Vercel project `county-count/clut`. Set the **server-side** environment variable `OPENAI_API_KEY` in Production using the dedicated CLUT OpenAI project key. Never commit that credential or expose it in browser code. Redeploy after changing the key.
 
-Google Cloud project: `clut-514720`
-- Workload identity pool: `clut-vercel`
-- OIDC provider: `vercel-clut`
-- Issuer: `https://oidc.vercel.com/county-count`
-- Audience: `https://vercel.com/county-count`
-- Authorized subject: `owner:county-count:project:clut:environment:production`
-- Service account: `clut-translation@clut-514720.iam.gserviceaccount.com`
+The `POST /api/translate` endpoint uses the OpenAI Responses API. The default model is `gpt-6-luna`; optionally set `OPENAI_TRANSLATION_MODEL` to a supported compatible model. Requests use `store: false`. Google Cloud APIs, credentials, and OIDC federation are no longer required by the translation code.
 
-Enable Cloud Translation API, IAM Service Account Credentials API, and grant the service account Cloud Translation API User. Grant only the authorized production subject Workload Identity User on that service account. No private Google JSON key is required.
+The endpoint accepts up to 10,000 characters per request. Configure appropriate Vercel Firewall rate limits and OpenAI project usage alerts before promoting the service publicly; API requests incur usage charges.
 
 ## Verification
 
-1. Confirm the new Vercel deployment is built from the latest GitHub `main` commit (not a redeploy of an old upload).
-2. Visit the production domain, hard refresh, and verify the Indonesian, Urdu, Punjabi language options and Speak button.
-3. Translate `Hello, how are you today?` into Indonesian; the output must be genuine translated text.
-4. Verify Copy to Clipboard works and Urdu text displays right-to-left.
-5. If translation fails, inspect the Vercel function logs for `/api/translate` and Google Cloud IAM/OIDC configuration.
+1. Confirm the latest GitHub main deployment is Ready.
+2. Translate "Hello, how are you today?" into Indonesian, Urdu, Hindi and Punjabi.
+3. Check the Copy buttons and right-to-left Urdu output.
+4. Test Speak with microphone permission.
+5. If translation fails, inspect Vercel function logs for /api/translate and verify the OpenAI key, model access and billing.
 
-## Notes
-
-Voice input uses the browser's SpeechRecognition implementation where available, not the Google Speech-to-Text API. Browser support and recognition language support vary. Automatic source detection applies to typed text; speech recognition defaults to the browser locale when source language is set to Auto detect.
+Voice input uses browser SpeechRecognition where supported, not Google Cloud or OpenAI speech APIs. The automatic source option applies to text translation; voice recognition uses the selected source language or the browser locale.
