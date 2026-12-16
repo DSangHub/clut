@@ -380,7 +380,7 @@
                 </div>
 
                 <button class="btn btn-secondary btn-sm" id="micBtn" type="button" title="Record speech for OpenAI transcription">🎤 Speak</button>
-                <textarea id="sourceText" placeholder="Start writing here… (or paste any text)" spellcheck="false"></textarea>
+                <textarea id="sourceText" dir="auto" placeholder="Start writing here… (or paste any text)" spellcheck="false"></textarea>
 
                 <div class="lang-bar">
                     <div class="lang-selector">
@@ -733,8 +733,9 @@
                 resetAudio();
                 sourceText.value = '';
                 translatedText.value = '';
-                sourceLang.value = 'en';
-                targetLang.value = 'es';
+                try {localStorage.removeItem('clut.languagePreferences.v1');}catch(e){}
+                languageChosen = false;
+                setLanguages(localDefaults);
                 updateCounter();
                 setStatus('🧹 Reset complete');
             });
@@ -749,6 +750,9 @@
                 // Swap the select values
                 sourceLang.value = to;
                 targetLang.value = from;
+                saveLanguages();
+                sourceText.dir = "auto";
+                translatedText.dir = ["ar","ur"].includes(from) ? "rtl" : "auto";
 
                 // If there is translated text, swap the text fields for convenience
                 const srcText = sourceText.value;
@@ -774,6 +778,62 @@
                     // don't hide immediately; but we use timeout anyway. no need.
                 }
             });
+
+            // Initial source language: browser preference and approximate country.
+            // Location is only a default, not a claim about the user's native language.
+            const countryLanguages = {
+                ID: 'id', PK: 'ur', IN: 'hi', CN: 'zh', TW: 'zh', HK: 'zh', SG: 'zh',
+                JP: 'ja', KR: 'ko', RU: 'ru', FR: 'fr', MC: 'fr',
+                DE: 'de', AT: 'de', IT: 'it', SM: 'it', PT: 'pt', BR: 'pt',
+                ES: 'es', MX: 'es', AR: 'es', BO: 'es', CL: 'es', CO: 'es',
+                CR: 'es', CU: 'es', DO: 'es', EC: 'es', SV: 'es', GQ: 'es',
+                GT: 'es', HN: 'es', NI: 'es', PA: 'es', PE: 'es', PR: 'es',
+                PY: 'es', UY: 'es', VE: 'es',
+                AE: 'ar', BH: 'ar', DZ: 'ar', EG: 'ar', IQ: 'ar', JO: 'ar',
+                KW: 'ar', LB: 'ar', LY: 'ar', MA: 'ar', OM: 'ar', PS: 'ar',
+                QA: 'ar', SA: 'ar', SD: 'ar', SY: 'ar', TN: 'ar', YE: 'ar',
+                US: 'en', GB: 'en', AU: 'en', NZ: 'en', IE: 'en', CA: 'en'
+            };
+            const browserLanguage = (navigator.languages || [navigator.language])
+                .map(x => String(x || '').toLowerCase().split('-')[0])
+                .find(code => code !== 'auto' && Object.hasOwn(langNames, code));
+            function defaultLanguages(country, preferred) {
+                // Respect a supported non-English browser preference, including Punjabi.
+                // A generic English browser preference is common in non-English countries.
+                const native = preferred && preferred !== 'en' ? preferred :
+                    countryLanguages[country] || preferred || 'en';
+                return {source:native, target:native === 'en' ? 'es' : 'en'};
+            }
+            let localDefaults = defaultLanguages(null, browserLanguage);
+            let languageChosen = false;
+            const languageKey = 'clut.languagePreferences.v1';
+            function setLanguages(pair) {
+                sourceLang.value = pair.source;
+                targetLang.value = pair.target;
+                sourceText.dir = 'auto';
+                translatedText.dir = ['ar','ur'].includes(pair.target) ? 'rtl' : 'auto';
+            }
+            function saveLanguages() {
+                languageChosen = true;
+                try {localStorage.setItem(languageKey, JSON.stringify({source:sourceLang.value,target:targetLang.value}));}catch(e){}
+            }
+            function initializeLanguages() {
+                let saved;
+                try {saved=JSON.parse(localStorage.getItem(languageKey));}catch(e){}
+                if(saved && Object.hasOwn(langNames,saved.source) && saved.target !== 'auto' && Object.hasOwn(langNames,saved.target)) {
+                    languageChosen=true;
+                    setLanguages(saved);
+                } else {setLanguages(localDefaults);}
+                fetch('/api/location',{cache:'no-store'})
+                    .then(r=>r.ok?r.json():null)
+                    .then(data=>{
+                        localDefaults=defaultLanguages(data?.country,browserLanguage);
+                        if(!languageChosen && !sourceText.value && !translatedText.value && !translateBtn.disabled && !micBtn.disabled && !recorder) setLanguages(localDefaults);
+                    }).catch(()=>{});
+            }
+            sourceLang.addEventListener('change',()=>{saveLanguages();sourceText.dir='auto';translatedText.value='';resetAudio();});
+            targetLang.addEventListener('change',()=>{saveLanguages();translatedText.value='';translatedText.dir=['ar','ur'].includes(targetLang.value)?'rtl':'auto';resetAudio();});
+            initializeLanguages();
 
             // Initialize character count
             updateCounter();
