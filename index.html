@@ -379,7 +379,7 @@
                     </div>
                 </div>
 
-                <button class="btn btn-secondary btn-sm" id="micBtn" type="button" title="Dictate text">🎤 Speak</button>
+                <button class="btn btn-secondary btn-sm" id="micBtn" type="button" title="Record speech for OpenAI transcription">🎤 Speak</button>
                 <textarea id="sourceText" placeholder="Start writing here… (or paste any text)" spellcheck="false"></textarea>
 
                 <div class="lang-bar">
@@ -426,6 +426,8 @@
                 </div>
 
                 <textarea id="translatedText" placeholder="Translation will appear here…" readonly></textarea>
+                <div class="lang-bar"><button class="btn btn-secondary" id="listenBtn" type="button">🔊 Listen</button><small style="color:#526579">AI-generated voice · up to 600 characters</small></div>
+                <audio id="translationAudio" controls hidden style="width:100%;margin-top:10px"></audio>
 
                 <div class="lang-bar">
                     <div class="lang-selector">
@@ -567,10 +569,12 @@
                 }
             }
 
-            // Real Google Cloud translation via server-side Vercel function.
+            // OpenAI translation via server-side Vercel function.
             async function performTranslation() {
                 const text = sourceText.value.trim();
                 if (!text) { translatedText.value = ''; setStatus('✏️ Enter some text first', true); return; }
+                resetAudio();
+                translatedText.value = '';
                 translateBtn.disabled = true;
                 setStatus('🌐 Translating…');
                 try {
@@ -590,31 +594,93 @@
             }
 
             const micBtn = document.getElementById('micBtn');
-            const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!Recognition) {
+            const listenBtn = document.getElementById('listenBtn');
+            const audioPlayer = document.getElementById('translationAudio');
+            let recorder, recordingTimer, audioURL, generation = 0;
+            const resetAudio = () => {
+                generation++;
+                audioPlayer.pause();
+                audioPlayer.removeAttribute('src');
+                audioPlayer.load();
+                audioPlayer.hidden = true;
+                if (audioURL) URL.revokeObjectURL(audioURL);
+                audioURL = undefined;
+                listenBtn.disabled = false;
+                listenBtn.textContent = '🔊 Listen';
+            };
+            const encodeAudio = blob => new Promise((resolve,reject)=>{
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result).split(',')[1]);
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+            });
+            if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
                 micBtn.disabled = true;
-                micBtn.title = 'Voice input is not supported in this browser. You can still type or paste.';
+                micBtn.title = 'Microphone recording is unavailable in this browser. Type or paste instead.';
             } else {
-                const recognition = new Recognition();
-                recognition.continuous = false;
-                recognition.interimResults = false;
-                const speechLocales = {en:'en-US',es:'es-ES',fr:'fr-FR',de:'de-DE',it:'it-IT',
-                    pt:'pt-BR',ru:'ru-RU',ja:'ja-JP',ko:'ko-KR',zh:'zh-CN',ar:'ar-SA',
-                    hi:'hi-IN',id:'id-ID',ur:'ur-PK',pa:'pa-IN'};
-                micBtn.addEventListener('click', () => {
-                    recognition.lang = speechLocales[sourceLang.value] || navigator.language || 'en-US';
-                    try { recognition.start(); } catch (e) { setStatus('⚠️ Microphone already active', true); }
+                micBtn.addEventListener('click', async () => {
+                    if (recorder?.state === 'recording') { recorder.stop(); return; }
+                    let stream;
+                    micBtn.disabled = true;
+                    try {
+                        stream = await navigator.mediaDevices.getUserMedia({audio:true});
+                        const types = ['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'];
+                        const mimeType = types.find(t => MediaRecorder.isTypeSupported(t));
+                        recorder = mimeType ? new MediaRecorder(stream,{mimeType,audioBitsPerSecond:32000}) : new MediaRecorder(stream);
+                        const chunks = [];
+                        recorder.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
+                        recorder.onstop = async () => {
+                            clearTimeout(recordingTimer);
+                            stream.getTracks().forEach(t => t.stop());
+                            micBtn.disabled = true;
+                            micBtn.textContent = 'Transcribing…';
+                            setStatus('🎤 Transcribing speech…');
+                            try {
+                                const blob = new Blob(chunks,{type:recorder.mimeType || chunks[0]?.type});
+                                if (!blob.size || blob.size > 1800000) throw new Error('Record a shorter clip.');
+                                const response = await fetch('/api/transcribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audio:await encodeAudio(blob),mimeType:blob.type})});
+                                const data = await response.json();
+                                if(!response.ok) throw new Error(data.error || 'Speech recognition failed');
+                                sourceText.value = [sourceText.value.trim(),data.text].filter(Boolean).join(' ');
+                                updateCounter();
+                                translatedText.value = '';
+                                resetAudio();
+                                setStatus('✅ Speech captured — press Translate');
+                            } catch(e) { setStatus('❌ '+e.message,true); }
+                            finally { micBtn.disabled = false; micBtn.textContent = '🎤 Speak'; recorder = undefined; }
+                        };
+                        recorder.onerror = () => { clearTimeout(recordingTimer);stream.getTracks().forEach(t=>t.stop());micBtn.disabled=false;micBtn.textContent='🎤 Speak';setStatus('⚠️ Recording failed',true); };
+                        recorder.start();
+                        micBtn.textContent = '⏹ Stop recording';
+                        micBtn.disabled = false;
+                        setStatus('🎤 Recording — tap Stop when finished (30 sec max)');
+                        recordingTimer = setTimeout(()=>{if(recorder?.state==='recording')recorder.stop();},30000);
+                    } catch(e) {
+                        stream?.getTracks().forEach(t=>t.stop());
+                        micBtn.disabled=false;micBtn.textContent='🎤 Speak';
+                        setStatus('⚠️ Allow microphone access or type your text.',true);
+                    }
                 });
-                recognition.onstart = () => { micBtn.textContent = '🔴 Listening…'; setStatus('🎤 Speak now'); };
-                recognition.onend = () => { micBtn.textContent = '🎤 Speak'; };
-                recognition.onerror = (event) => setStatus('⚠️ Voice input: ' + event.error, true);
-                recognition.onresult = (event) => {
-                    const transcript = Array.from(event.results).map(r => r[0].transcript).join(' ');
-                    sourceText.value = [sourceText.value.trim(), transcript].filter(Boolean).join(' ');
-                    updateCounter();
-                    setStatus('✅ Speech captured — press Translate');
-                };
             }
+
+            listenBtn.addEventListener('click', async () => {
+                const text = translatedText.value.trim();
+                if(!text) {setStatus('Translate text first',true);return;}
+                if(text.length>600) {setStatus('Listen supports up to 600 characters. Translate a shorter section.',true);return;}
+                resetAudio();
+                const id = generation;
+                listenBtn.disabled=true;listenBtn.textContent='Generating voice…';
+                try {
+                    const response = await fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+                    if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.error || 'Voice playback failed');}
+                    const blob=await response.blob();
+                    if(id!==generation)return;
+                    audioURL=URL.createObjectURL(blob);
+                    audioPlayer.src=audioURL;audioPlayer.hidden=false;
+                    try{await audioPlayer.play();setStatus('🔊 Playing translation');}catch(e){setStatus('🔊 Voice ready — press Play');}
+                }catch(e){if(id===generation)setStatus('❌ '+e.message,true);}
+                finally{if(id===generation){listenBtn.disabled=false;listenBtn.textContent='🔊 Listen';}}
+            });
 
             // ---- Event listeners ----
 
@@ -664,6 +730,7 @@
 
             // Clear everything (source, translation, languages reset to default)
             clearAllBtn.addEventListener('click', () => {
+                resetAudio();
                 sourceText.value = '';
                 translatedText.value = '';
                 sourceLang.value = 'en';
@@ -674,6 +741,8 @@
 
             // Swap languages and optionally swap text (if translated text exists)
             swapLanguagesBtn.addEventListener('click', () => {
+                if (sourceLang.value === 'auto') {setStatus('Choose a source language before swapping',true);return;}
+                resetAudio();
                 const from = sourceLang.value;
                 const to = targetLang.value;
 
