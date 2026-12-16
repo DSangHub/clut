@@ -1,6 +1,6 @@
 # CLUT — Write · Translate · Copy
 
-CLUT provides text translation, browser voice dictation, and copy-to-clipboard. Supported languages: English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese, Arabic, Hindi, Indonesian, Urdu and Punjabi.
+CLUT provides text translation, OpenAI voice dictation and AI-generated read-aloud playback, and copy-to-clipboard. Supported languages: English, Spanish, French, German, Italian, Portuguese, Russian, Japanese, Korean, Chinese, Arabic, Hindi, Indonesian, Urdu and Punjabi.
 
 ## Production deployment
 
@@ -18,4 +18,4 @@ The endpoint accepts up to 10,000 characters per request. Configure appropriate 
 4. Test Speak with microphone permission.
 5. If translation fails, inspect Vercel function logs for /api/translate and verify the OpenAI key, model access and billing.
 
-Voice input uses browser SpeechRecognition where supported, not Google Cloud or OpenAI speech APIs. The automatic source option applies to text translation; voice recognition uses the selected source language or the browser locale.
+Voice input records up to 30 seconds with browser MediaRecorder, then sends the audio to `/api/transcribe` for transcription with `gpt-transcribe`. The microphone requires HTTPS and user permission. Listen sends up to 600 characters of translated text to `/api/speak`, which uses `gpt-realtime-2.1-mini` and returns WAV audio. The interface labels the voice as AI-generated. Both endpoints use the existing server-side `OPENAI_API_KEY`; they do not require Google Cloud. Voice quality and recognition can vary by language. Test both endpoints in production with the project's model permissions. Apply abuse/rate limits to `/api/translate`, `/api/transcribe` and `/api/speak`.
